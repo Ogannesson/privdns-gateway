@@ -3,7 +3,7 @@
 #   pdg [menu] | status | update | token | restart | log [n] | uninstall [--purge]
 # 设计: 生命周期(装/更新/卸载/token/状态/日志)走这里; 出口/分流/DNS上游 走 Telegram bot。
 set -uo pipefail
-REPO_URL="https://github.com/misaka-cpu/privdns-gateway.git"
+REPO_URL="https://github.com/Ogannesson/privdns-gateway.git"
 REPO_DIR="/opt/privdns-gateway"
 SVC="/etc/systemd/system/pdg-bot.service"
 ENVD="/etc/privdns-gateway"

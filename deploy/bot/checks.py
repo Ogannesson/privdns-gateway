@@ -107,7 +107,7 @@ def check_internal_cidr():
     cgnat = ipaddress.ip_network("100.64.0.0/10")   # 运营商 CGNAT(RFC 6598), py<3.13 的 is_private 不含它
     if not (net.is_private or net.subnet_of(cgnat) or net == cgnat):
         return ("fail", "内网卡段", f"{c} 是公网段, 危险")
-    if net.prefixlen < 12:
+    if net.prefixlen <= 12:
         return ("warn", "内网卡段", f"{c} 偏宽(/{net.prefixlen}), 建议收到内网卡精确 /16")
     return ("ok", "内网卡段", c)
 

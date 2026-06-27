@@ -494,6 +494,10 @@ def set_mosdns_upstream(which, addrs):
     addrs = [a.strip() for a in addrs if a.strip()]
     if not addrs:
         return False, "至少给一个 DNS 地址 (udp://1.2.3.4:53 / tcp://.. / https://x/dns-query / tls://..)"
+    # 校验协议头并禁掉引号/花括号/空白, 防 addr 裸插进单行 YAML 破坏结构(addr 来自用户输入)
+    for a in addrs:
+        if not re.match("^(udp|tcp|tls|https)://[^\\s\"'{}]+$", a):
+            return False, "DNS 地址格式不对, 形如 udp://1.2.3.4:53 / https://x/dns-query / tls://1.1.1.1"
     tag = which + "_upstream"
     try:
         lines = open(MOSDNS_CONF).read().splitlines()
@@ -682,7 +686,13 @@ def _save_rs_meta(m):
     os.makedirs(os.path.dirname(RS_META), exist_ok=True)
     json.dump(m, open(RS_META, "w"), ensure_ascii=False, indent=2)
 
+def _check_url_scheme(url):
+    """规则集 URL 只放行 http/https; 挡掉 file:// 读本地文件、gopher/ftp 等 SSRF 跳板(本进程以 root 跑)。"""
+    if urllib.parse.urlparse(url).scheme not in ("http", "https"):
+        raise ValueError("规则集 URL 只支持 http(s)")
+
 def _fetch_surge(url):
+    _check_url_scheme(url)
     req = urllib.request.Request(url, headers={"User-Agent": "pdg-bot"})
     with urllib.request.urlopen(req, timeout=30) as r:
         text = r.read().decode("utf-8", "ignore")
@@ -704,6 +714,7 @@ def _fetch_surge(url):
     return dom, suf, kw, ip
 
 def _fetch_bytes(url):
+    _check_url_scheme(url)
     req = urllib.request.Request(url, headers={"User-Agent": "pdg-bot"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.read()
@@ -1356,6 +1367,8 @@ def restore_from(data):
     try:
         for m in tar.getmembers():
             if m.name.startswith("/") or ".." in m.name.split("/"):
+                continue
+            if not (m.isfile() or m.isdir()):   # 拒绝 symlink/hardlink/设备等特殊成员, 防解包穿越目录写 root 文件
                 continue
             try:
                 tar.extract(m, tmp)

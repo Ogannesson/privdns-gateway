@@ -11,7 +11,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
-REPO_URL="https://github.com/misaka-cpu/privdns-gateway.git"
+REPO_URL="https://github.com/Ogannesson/privdns-gateway.git"
 CERT_DIR="/etc/mosdns/certs"
 NONINT="${PDG_NONINTERACTIVE:-}"
 # 二进制版本(MOSDNS_VER/SINGBOX_VER)+ 钉死 SHA256 来自 lib/versions.sh, 自举进仓库后 source(见下)
@@ -34,6 +34,23 @@ pdg_checkout_latest_tag(){
     git -C "$dir" checkout -q "$tag"
   fi
   echo "$tag"
+}
+
+# 校验内网卡来源段: 合法 CIDR、prefixlen 不为 0、且必须私网或 CGNAT(100.64.0.0/10), 公网段一律拒绝。
+# 防把过宽/公网段填进来导致 mosdns 劫持范围失控。此刻 /opt 下 checks.py 还没装, 故内联 python3 自校验。
+validate_cidr(){
+  python3 - "$1" <<'PY' || die "内网卡来源段不合法: $1  (请填私网段, 形如 172.22.0.0/16)"
+import sys, ipaddress
+try:
+    net = ipaddress.ip_network(sys.argv[1], strict=False)
+except Exception:
+    sys.exit(1)
+if net.prefixlen == 0:                                # /0 = 全网, 会劫持所有来源
+    sys.exit(1)
+cgnat = ipaddress.ip_network("100.64.0.0/10")         # 运营商 CGNAT(RFC 6598), py<3.13 的 is_private 不含它
+if not (net.is_private or (net.version == 4 and net.subnet_of(cgnat))):
+    sys.exit(1)
+PY
 }
 
 [[ $EUID -eq 0 ]] || die "请用 root 运行: sudo ./install.sh  (或 curl ... | sudo bash)"
@@ -186,6 +203,7 @@ if [[ -z "$INTERNAL_CIDR" ]]; then
     [[ -n "$INTERNAL_CIDR" ]] || die "必须填内网卡来源段 (形如 172.22.0.0/16)"
   fi
 fi
+validate_cidr "$INTERNAL_CIDR"   # env 预置 / 交互输入统一在此把关, 非法直接 die
 
 BOT_TOKEN="${PDG_BOT_TOKEN:-}"; ALLOWED_IDS="${PDG_ALLOWED:-}"; DOT_DOMAIN="${PDG_DOT_DOMAIN:-}"
 if [[ -z "$NONINT" ]]; then
