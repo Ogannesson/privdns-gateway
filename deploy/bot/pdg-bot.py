@@ -93,16 +93,23 @@ MENU = {"inline_keyboard": [
     [{"text": "📱 客户端", "callback_data": "nav:client"}, {"text": "🛠 运维", "callback_data": "nav:ops"}],
 ]}
 BACK = {"inline_keyboard": [[{"text": "⬅️ 返回主菜单", "callback_data": "menu"}]]}
+EXIT_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回出口管理", "callback_data": "nav:exit"}],
+                                [{"text": "🏠 主菜单", "callback_data": "menu"}]]}
+RULE_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回分流管理", "callback_data": "nav:rule"}],
+                                [{"text": "🏠 主菜单", "callback_data": "menu"}]]}
 OPS_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回运维", "callback_data": "nav:ops"}],
                                [{"text": "🏠 主菜单", "callback_data": "menu"}]]}
 DNS_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回 DNS 上游", "callback_data": "dnsup"}],
                                [{"text": "🏠 主菜单", "callback_data": "menu"}]]}
 
+def _back_rows(kb):
+    return [row[:] for row in kb["inline_keyboard"]]
+
 def _nav(key):
     """二级子菜单 (标题, 键盘)。每个子菜单末尾自带「返回主菜单」。"""
     subs = {
         "exit": ("📤 <b>出口管理</b> — 选一项:", [
-            [{"text": "📋 列表", "callback_data": "exits"}, {"text": "➕ 添加", "callback_data": "add_exit"},
+            [{"text": "📋 列表", "callback_data": "exit_list"}, {"text": "➕ 添加", "callback_data": "add_exit"},
              {"text": "🗑 删除", "callback_data": "del_exit"}],
             [{"text": "🎯 默认出口", "callback_data": "setfinal"}, {"text": "↕️ 出口排序", "callback_data": "order_exit"}],
             [{"text": "🔀 新建故障组", "callback_data": "add_grp"}, {"text": "✏️ 改故障组", "callback_data": "edit_grp"}]]),
@@ -133,8 +140,12 @@ def send(chat, text, kb=None):
 
 def send_plain(chat, text):
     """纯文本回复, 不挂任何键盘 (操作结果/确认用, 避免每次刷出整排菜单)。"""
-    post("sendMessage", {"chat_id": chat, "text": text, "parse_mode": "HTML",
-                         "disable_web_page_preview": True})
+    p = {"chat_id": chat, "text": text, "parse_mode": "HTML",
+         "disable_web_page_preview": True}
+    if post("sendMessage", p).get("ok"):
+        return
+    p.pop("parse_mode", None)
+    post("sendMessage", p)
 
 def edit(chat, mid, text, kb=None):
     p = {"chat_id": chat, "message_id": mid, "text": text, "parse_mode": "HTML",
@@ -793,7 +804,8 @@ def _rs_items():
     return [(n, (i.get("label") or n) + f" · {i.get('count', '?')}条") for n, i in _rs_meta().items()]
 
 def del_ruleset(name):
-    m = _rs_meta(); path = m.get(name, {}).get("path")
+    m = _rs_meta(); info = m.get(name, {}); path = info.get("path")
+    label = info.get("label") or name              # 删前取显示名(删完 meta 就没了)
     def mod(cc):
         cc["route"]["rule_set"] = [r for r in cc["route"].get("rule_set", []) if r.get("tag") != name]
         cc["route"]["rules"] = [r for r in cc["route"]["rules"] if r.get("rule_set") != name]
@@ -806,7 +818,7 @@ def del_ruleset(name):
                     os.remove(p)
             except OSError:
                 pass
-        return True, f"已删除规则集 {name}"
+        return True, f"已删除规则集 {label}"
     return False, msg
 
 def refresh_rulesets():
@@ -1099,7 +1111,7 @@ def del_rules_bulk(domains):
         _write_direct([x for x in cur if x not in domains])   # 直连表改 mosdns 文件(与原 del_rule 一致, 不重启 mosdns)
     return True, f"✅ 已删除 {len(domains)} 个域名" + (f"(含直连 {len(hit)} 个)" if hit else "")
 
-def del_rule_kb(chat):
+def del_rule_kb(chat, back=RULE_BACK):
     """删规则多选键盘: 勾选/取消, 底部确认删除(N)。"""
     items = deletable_domains()
     valid = {d for d, _ in items}
@@ -1111,7 +1123,7 @@ def del_rule_kb(chat):
             continue
         rows.append([{"text": ("☑️ " if d in sel else "⬜️ ") + lbl, "callback_data": "dtog:" + d}])
     rows.append([{"text": f"✅ 确认删除 ({len(sel)})", "callback_data": "ddel"}])
-    rows.append([{"text": "⬅️ 返回主菜单", "callback_data": "menu"}])
+    rows.extend(_back_rows(back))
     return items, {"inline_keyboard": rows}
 
 # ── 改分流规则出口 / 出口排序 / 改故障组 ──
@@ -1240,7 +1252,8 @@ def _singbox_route(d):
             return r["outbound"], "关键词规则"
         rs = r.get("rule_set")
         if rs and _match_ruleset(rs, d, sufs):
-            return r["outbound"], f"规则集 {rs}"
+            label = _rs_meta().get(rs, {}).get("label") or rs
+            return r["outbound"], f"规则集 {label}"
     return c["route"].get("final"), "默认(其余国际)"
 
 def test_domain(domain):
@@ -1515,15 +1528,15 @@ def rules_text():
         txt += "\n\n自定义直连: " + ", ".join(d[:20])
     return txt
 
-def kb_pick(prefix, tags):
+def kb_pick(prefix, tags, back=BACK):
     rows = [[{"text": t, "callback_data": f"{prefix}:{t}"}] for t in tags]
-    rows.append([{"text": "⬅️ 返回", "callback_data": "menu"}])
+    rows.extend(_back_rows(back))
     return {"inline_keyboard": rows}
 
-def kb_pick_named(prefix, items):
+def kb_pick_named(prefix, items, back=BACK):
     """items=[(value, 显示文字)]: 按钮显示文字, 回调用 value。"""
     rows = [[{"text": label, "callback_data": f"{prefix}:{value}"}] for value, label in items]
-    rows.append([{"text": "⬅️ 返回", "callback_data": "menu"}])
+    rows.extend(_back_rows(back))
     return {"inline_keyboard": rows}
 
 # ── 回调 (原地编辑) ──
@@ -1539,14 +1552,14 @@ def handle_cb(chat, mid, data):
              "之后自动签 Let's Encrypt 证书并切换(约 30 秒内代理短暂中断)。/cancel 取消。", BACK); return
     if data.startswith("dosetdot:"):
         domain = data[9:]
-        edit(chat, mid, f"正在为 <code>{domain}</code> 校验 A 记录并签证书(约 30-60 秒, 代理短暂中断)…", None)
+        edit(chat, mid, f"正在为 <code>{domain}</code> 校验 A 记录并签证书(约 30-60 秒, 代理短暂中断)…", BACK)
         ok, msg = set_dot_domain(domain); edit(chat, mid, (msg if ok else "❌ " + msg), MENU); return
     if data == "test":
-        edit(chat, mid, "测试中…", None); edit(chat, mid, test_exits(), BACK); return
+        edit(chat, mid, "测试中…", BACK); edit(chat, mid, test_exits(), BACK); return
     if data == "doctor":
-        edit(chat, mid, "🩺 自检中(几秒)…", None); edit(chat, mid, doctor_text(), BACK); return
+        edit(chat, mid, "🩺 自检中(几秒)…", BACK); edit(chat, mid, doctor_text(), BACK); return
     if data == "upd_check":
-        edit(chat, mid, "🔄 检查更新中…", None)
+        edit(chat, mid, "🔄 检查更新中…", BACK)
         has, txt = update_check()
         kb = ({"inline_keyboard": [[{"text": "✅ 确认更新", "callback_data": "upd_apply"}],
                                    [{"text": "⬅️ 返回主菜单", "callback_data": "menu"}]]} if has else BACK)
@@ -1558,58 +1571,58 @@ def handle_cb(chat, mid, data):
                          else "❌ 启动更新失败, 请在终端跑 sudo pdg update。"), BACK); return
     if data == "traffic":
         edit(chat, mid, traffic_text(), BACK); return
-    if data == "exits":
-        edit(chat, mid, exits_text(), BACK); return
+    if data == "exit_list":
+        edit(chat, mid, exits_text(), EXIT_BACK); return
     if data == "rules":
-        edit(chat, mid, rules_text(), BACK); return
+        edit(chat, mid, rules_text(), RULE_BACK); return
     if data == "add_exit":
         state[chat] = "add_exit"
-        edit(chat, mid, "发一条节点链接：<code>ss:// vmess:// trojan:// vless://(含 reality) hysteria2:// tuic:// anytls:// socks5:// http://</code>,或 Surge 的 <code>名字 = ss, …</code> 行\n/cancel 取消。", BACK); return
+        edit(chat, mid, "发一条节点链接：<code>ss:// vmess:// trojan:// vless://(含 reality) hysteria2:// tuic:// anytls:// socks5:// http://</code>,或 Surge 的 <code>名字 = ss, …</code> 行\n/cancel 取消。", EXIT_BACK); return
     if data == "add_grp":
         state[chat] = "add_group"
         edit(chat, mid, "发「<b>组名 出口1 出口2 …</b>」建故障切换组(自动选最快/坏了自动切)。\n"
              f"可选成员: {', '.join(concrete_tags(load()))}\n例: <code>main hk tw us</code>\n"
-             "建好后可在「🎯 设默认出口」或规则里选它。/cancel 取消。", BACK); return
+             "建好后可在「🎯 设默认出口」或规则里选它。/cancel 取消。", EXIT_BACK); return
     if data == "add_rule":
         state[chat] = "add_rule"
-        edit(chat, mid, f"发「<b>域名 出口</b>」，出口: {', '.join(exit_tags(load()))} 或 <b>direct</b>\n例: <code>netflix.com hk</code> / <code>x.cn direct</code>\n/cancel 取消。", BACK); return
+        edit(chat, mid, f"发「<b>域名 出口</b>」，出口: {', '.join(exit_tags(load()))} 或 <b>direct</b>\n例: <code>netflix.com hk</code> / <code>x.cn direct</code>\n/cancel 取消。", RULE_BACK); return
     if data == "edit_rule":
         rs = editable_rules(load())
         if not rs:
-            edit(chat, mid, "暂无可改的分流规则", BACK); return
+            edit(chat, mid, "暂无可改的分流规则", RULE_BACK); return
         rows = [[{"text": lbl, "callback_data": f"er:{i}"}] for i, lbl in rs]
-        rows.append([{"text": "⬅️ 返回主菜单", "callback_data": "menu"}])
+        rows.extend(_back_rows(RULE_BACK))
         edit(chat, mid, "选要改出口的规则:", {"inline_keyboard": rows}); return
     if data.startswith("er:"):
         idx = data[3:]
         rows = [[{"text": t, "callback_data": f"ero:{idx}:{t}"}] for t in exit_tags(load())]
-        rows.append([{"text": "⬅️ 返回主菜单", "callback_data": "menu"}])
+        rows.extend(_back_rows(RULE_BACK))
         edit(chat, mid, "改到哪个出口:", {"inline_keyboard": rows}); return
     if data.startswith("ero:"):
         _, idx, target = data.split(":", 2)
-        ok, msg = reassign_rule(int(idx), target); edit(chat, mid, msg if ok else ("❌ " + msg), MENU); return
+        ok, msg = reassign_rule(int(idx), target); edit(chat, mid, msg if ok else ("❌ " + msg), RULE_BACK); return
     if data == "order_exit":
         state[chat] = "order_exit"
         cur = [o["tag"] for o in load()["outbounds"]]
         edit(chat, mid, "发新的出口顺序(空格分隔, 含全部出口)。\n"
-             f"当前: <code>{' '.join(cur)}</code>\n例: <code>hk tw jp us auto</code>\n/cancel 取消。", BACK); return
+             f"当前: <code>{' '.join(cur)}</code>\n例: <code>hk tw jp us auto</code>\n/cancel 取消。", EXIT_BACK); return
     if data == "edit_grp":
         gs = urltest_groups(load())
         if not gs:
-            edit(chat, mid, "还没有故障组, 先用「🔀 新建故障组」建一个。", BACK); return
-        edit(chat, mid, "选要改的故障组:", kb_pick("egrp", gs)); return
+            edit(chat, mid, "还没有故障组, 先用「🔀 新建故障组」建一个。", EXIT_BACK); return
+        edit(chat, mid, "选要改的故障组:", kb_pick("egrp", gs, EXIT_BACK)); return
     if data.startswith("egrp:"):
         name = data[5:]; state[chat] = "edit_grp:" + name
         cur = next((o.get("outbounds", []) for o in load()["outbounds"]
                     if o.get("tag") == name and o.get("type") == "urltest"), [])
         edit(chat, mid, f"发 <b>{name}</b> 组的新成员(空格分隔, 按顺序, 至少2个)。\n"
              f"当前: <code>{' '.join(cur) or '空'}</code>\n可选: {', '.join(concrete_tags(load()))}\n"
-             f"例: <code>hk tw us</code>\n/cancel 取消。", BACK); return
+             f"例: <code>hk tw us</code>\n/cancel 取消。", EXIT_BACK); return
     if data == "del_rule":
         del_sel[chat] = set()
         items, kb = del_rule_kb(chat)
         if not items:
-            edit(chat, mid, "暂无可删的单域名规则(规则集请用「🗑 删规则集」)。", BACK); return
+            edit(chat, mid, "暂无可删的单域名规则(规则集请用「🗑 删规则集」)。", RULE_BACK); return
         edit(chat, mid, "勾选要删的域名(可多选), 选好点「✅ 确认删除」一次删:", kb); return
     if data.startswith("dtog:"):
         d = data[5:]; sel = del_sel.setdefault(chat, set())
@@ -1621,30 +1634,30 @@ def handle_cb(chat, mid, data):
         if not doms:
             _, kb = del_rule_kb(chat)
             edit(chat, mid, "还没勾选域名。勾选后再点「✅ 确认删除」:", kb); return
-        edit(chat, mid, f"⏳ 正在删除 {len(doms)} 个域名并重启 sing-box…", None)
+        edit(chat, mid, f"⏳ 正在删除 {len(doms)} 个域名并重启 sing-box…", RULE_BACK)
         ok, msg = del_rules_bulk(doms); del_sel.pop(chat, None)
-        edit(chat, mid, msg if ok else ("❌ " + msg), MENU); return
+        edit(chat, mid, msg if ok else ("❌ " + msg), RULE_BACK); return
     if data == "testdom":
         state[chat] = "test_dom"
-        edit(chat, mid, "发个域名, 查它走哪个出口/规则(还是国内直连)。\n例: <code>netflix.com</code>\n/cancel 取消。", BACK); return
+        edit(chat, mid, "发个域名, 查它走哪个出口/规则(还是国内直连)。\n例: <code>netflix.com</code>\n/cancel 取消。", RULE_BACK); return
     if data == "add_rs":
         state[chat] = "add_rs"
         edit(chat, mid, "发「<b>规则集URL 出口 [名称]</b>」(后缀 .list / .txt / .srs)。\n"
              f"出口: {', '.join(exit_tags(load()))}\n名称可留空(之后用「✏️ 改规则集名」改)。\n"
-             "例: <code>https://.../Binance.list tw 币安</code>\n/cancel 取消。", BACK); return
+             "例: <code>https://.../Binance.list tw 币安</code>\n/cancel 取消。", RULE_BACK); return
     if data == "del_rs":
         if not _rs_meta():
-            edit(chat, mid, "没有已添加的规则集", BACK); return
-        edit(chat, mid, "选择要删除的规则集：", kb_pick_named("delrs", _rs_items())); return
+            edit(chat, mid, "没有已添加的规则集", RULE_BACK); return
+        edit(chat, mid, "选择要删除的规则集：", kb_pick_named("delrs", _rs_items(), RULE_BACK)); return
     if data == "edit_rs":
         if not _rs_meta():
-            edit(chat, mid, "没有已添加的规则集", BACK); return
-        edit(chat, mid, "选择要改名的规则集：", kb_pick_named("ers", _rs_items())); return
+            edit(chat, mid, "没有已添加的规则集", RULE_BACK); return
+        edit(chat, mid, "选择要改名的规则集：", kb_pick_named("ers", _rs_items(), RULE_BACK)); return
     if data.startswith("ers:"):
         name = data[4:]; state[chat] = "rs_label:" + name
         cur = _rs_meta().get(name, {}).get("label") or name
         edit(chat, mid, f"发规则集 <code>{name}</code> 的新名称(显示用, 如 <b>币安</b> / <b>OpenAI</b>)。\n"
-             f"当前: {cur}\n发「-」清除自定义名。/cancel 取消。", BACK); return
+             f"当前: {cur}\n发「-」清除自定义名。/cancel 取消。", RULE_BACK); return
     if data == "tgexit":
         c = load(); cur = _tg_exit(c)
         rows = [[{"text": ("✓ " if t == cur else "") + t, "callback_data": "tgx:" + t}] for t in exit_tags(c)]
@@ -1662,11 +1675,11 @@ def handle_cb(chat, mid, data):
     if data == "del_exit":
         tags = deletable_tags(load())
         edit(chat, mid, "选择要删除的出口/故障组：" if tags else "没有可删的出口",
-             kb_pick("delx", tags) if tags else BACK); return
+             kb_pick("delx", tags, EXIT_BACK) if tags else EXIT_BACK); return
     if data == "setfinal":
-        edit(chat, mid, "「其余国际」默认走哪个出口/组：", kb_pick("fin", exit_tags(load()))); return
+        edit(chat, mid, "「其余国际」默认走哪个出口/组：", kb_pick("fin", exit_tags(load()), EXIT_BACK)); return
     if data == "ios":
-        edit(chat, mid, "正在生成 iOS 描述文件…", None)
+        edit(chat, mid, "正在生成 iOS 描述文件…", BACK)
         try:
             send_document(chat, "PrivDNS-Gateway.mobileconfig", _ios_profile(),
                           f"📱 iOS/iPadOS 私密DNS 描述文件\nDoT: {_dot_host()}\n"
@@ -1677,7 +1690,7 @@ def handle_cb(chat, mid, data):
             edit(chat, mid, f"生成失败: {e}", MENU)
         return
     if data == "backup":
-        edit(chat, mid, "正在打包配置…", None)
+        edit(chat, mid, "正在打包配置…", OPS_BACK)
         try:
             fn = "pdg-backup-" + time.strftime("%Y%m%d-%H%M") + ".tar.gz"
             send_document(chat, fn, backup_blob(),
@@ -1704,10 +1717,11 @@ def handle_cb(chat, mid, data):
              "改上游: 发「<b>remote 地址…</b>」或「<b>local 地址…</b>」(空格分隔多个)\n/cancel 取消。",
              {"inline_keyboard": [
                  [{"text": "🛬 解锁走落地出口", "callback_data": "wda:off"},
-                  {"text": "🔓 解锁走 WDA", "callback_data": "wda:on"}],
-                 [{"text": "⬅️ 返回运维", "callback_data": "nav:ops"}]]}); return
+                 {"text": "🔓 解锁走 WDA", "callback_data": "wda:on"}],
+                 [{"text": "⬅️ 返回运维", "callback_data": "nav:ops"}],
+                 [{"text": "🏠 主菜单", "callback_data": "menu"}]]}); return
     if data in ("wda:on", "wda:off"):
-        edit(chat, mid, "正在切换解锁模式…", None)
+        edit(chat, mid, "正在切换解锁模式…", DNS_BACK)
         ok, msg = set_wda_mode(data == "wda:on")
         edit(chat, mid, msg if ok else ("❌ " + msg), DNS_BACK); return
     if data == "tfo":
@@ -1715,14 +1729,15 @@ def handle_cb(chat, mid, data):
         edit(chat, mid, f"🚀 <b>TCP Fast Open</b>\n当前: <b>{'开启' if on else '关闭'}</b>\n"
              "降低到落地的握手延迟; 需落地端也支持, 否则自动回落普通握手。",
              {"inline_keyboard": [[{"text": "开启", "callback_data": "tfo:on"}, {"text": "关闭", "callback_data": "tfo:off"}],
-                                  [{"text": "⬅️ 返回运维", "callback_data": "nav:ops"}]]}); return
+                                  [{"text": "⬅️ 返回运维", "callback_data": "nav:ops"}],
+                                  [{"text": "🏠 主菜单", "callback_data": "menu"}]]}); return
     if data in ("tfo:on", "tfo:off"):
         ok, msg = set_tfo(data == "tfo:on"); edit(chat, mid, msg if ok else ("❌ " + msg), OPS_BACK); return
     if data == "restart":
         ok, msg = apply_sb(lambda c: None); sh(["systemctl", "restart", "mosdns"])
         edit(chat, mid, "✅ 已重启 sing-box + mosdns" if ok else msg, OPS_BACK); return
     if data == "updgeo":
-        edit(chat, mid, "正在更新 geosite + 规则集…", None)
+        edit(chat, mid, "正在更新 geosite + 规则集…", OPS_BACK)
         r = sh(["/bin/bash", UPDATE_SCRIPT]); n = refresh_rulesets()
         edit(chat, mid, (f"✅ geosite 已更新; 规则集刷新 {n} 个" if r.returncode == 0
                          else "geosite 更新失败:\n" + (r.stdout + r.stderr)[-300:]), OPS_BACK); return
@@ -1742,13 +1757,13 @@ def handle_cb(chat, mid, data):
             if c["route"].get("final") not in live:
                 c["route"]["final"] = next((t for t in exit_tags(c)), "direct")
         ok, msg = apply_sb(mod)
-        edit(chat, mid, f"✅ 已删除 {tag}" if ok else msg, MENU); return
+        edit(chat, mid, f"✅ 已删除 {tag}" if ok else msg, EXIT_BACK); return
     if data.startswith("fin:"):
         tag = data[4:]
         ok, msg = apply_sb(lambda c: c["route"].__setitem__("final", tag))
-        edit(chat, mid, f"✅ 默认出口 → {tag}" if ok else msg, MENU); return
+        edit(chat, mid, f"✅ 默认出口 → {tag}" if ok else msg, EXIT_BACK); return
     if data.startswith("delrs:"):
-        ok, msg = del_ruleset(data[6:]); edit(chat, mid, ("✅ " if ok else "") + msg, MENU); return
+        ok, msg = del_ruleset(data[6:]); edit(chat, mid, ("✅ " if ok else "") + msg, RULE_BACK); return
 
 # ── 文本 ──
 def handle_text(chat, text):
@@ -1910,11 +1925,10 @@ def main():
                         handle_document(m["chat"]["id"], m["document"])
                 elif "callback_query" in u:
                     q = u["callback_query"]
-                    # 先改内容(handle_cb 里的 edit), 停转圈(answerCallbackQuery)丢后台:
-                    # 主循环 edit 完即回 getUpdates, 连点菜单不再每次多等一个'停转圈'来回。
+                    # 先停按钮转圈, 再跑可能较慢的 handle_cb(检查更新/测出口/自检等)。
+                    answer_cb_async(q["id"])
                     if q["from"]["id"] in ALLOWED:
                         handle_cb(q["message"]["chat"]["id"], q["message"]["message_id"], q["data"])
-                    answer_cb_async(q["id"])
             except Exception as e:  # noqa: BLE001
                 print("handle err", e, flush=True)
 
